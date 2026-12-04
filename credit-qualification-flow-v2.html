@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tour Credit Qualification — Flow &amp; Decisions</title>
+<script>
+    // Runs before the first paint, so the page never flashes the wrong theme.
+    document.documentElement.dataset.theme = localStorage.getItem('theme')
+        ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
+<style>
+    /* Calm, low-saturation palette. Status colors stay distinguishable but never shout. */
+    :root {
+        color-scheme: light;
+        --bg: #f4f3ef; --surface: #fffefb; --surface-2: #f8f7f3;
+        --text: #2e3138; --text-strong: #1f2228; --muted: #6d717a; --border: #e4e1d9;
+        --brand: #4a6a96; --brand-soft: #e5ebf3;
+        --pass: #3f6f4c; --pass-soft: #e6efe7;
+        --fail: #9b4f4f; --fail-soft: #f4e5e3;
+        --pending: #4a6a96; --pending-soft: #e5ebf3;
+        --gap: #8a6a2c; --gap-soft: #f5ecd8;
+        --radius: 12px; --shadow: 0 1px 2px rgba(40,40,30,.05), 0 6px 20px rgba(40,40,30,.05);
+    }
+    /* The script in <head> sets data-theme from the saved choice, or from the OS setting. */
+    :root[data-theme="dark"] {
+        color-scheme: dark;
+        --bg: #1b1d21; --surface: #23262b; --surface-2: #1f2226;
+        --text: #d6d8dc; --text-strong: #eceef1; --muted: #979ba3; --border: #33373e;
+        --brand: #8ea8cf; --brand-soft: #2a3342;
+        --pass: #93bf9c; --pass-soft: #263329;
+        --fail: #d29b9b; --fail-soft: #3a2a2a;
+        --pending: #8ea8cf; --pending-soft: #2a3342;
+        --gap: #d4b77d; --gap-soft: #3a3225;
+        --shadow: none;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.55 -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+
+    /* Type scale: 1.75 / 1.25 / 1.05 / .95 / .75 */
+    header { max-width: 1600px; margin: 0 auto; padding: 2.25rem 2rem 1.25rem; display: grid; grid-template-columns: 1fr auto; column-gap: 1rem; }
+    header h1 { margin: 0 0 .35rem; font-size: 1.75rem; color: var(--text-strong); letter-spacing: -.01em; }
+    header p { margin: 0; color: var(--muted); max-width: 68ch; }
+    .theme-toggle { grid-column: 2; grid-row: 1 / span 2; align-self: start; display: inline-flex; align-items: center; gap: .5rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); padding: .3rem .4rem .3rem .75rem; font-weight: 600; font-size: .85rem; line-height: 1; font-family: inherit; cursor: pointer; }
+    .theme-toggle:hover { border-color: var(--brand); }
+    .theme-toggle:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+    .theme-toggle .track { position: relative; width: 2.2rem; height: 1.25rem; border-radius: 999px; background: var(--border); transition: background .2s; }
+    .theme-toggle .track::after { content: ""; position: absolute; top: .15rem; left: .15rem; width: .95rem; height: .95rem; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: transform .2s; }
+    .theme-toggle[aria-checked="true"] .track { background: var(--brand); }
+    .theme-toggle[aria-checked="true"] .track::after { transform: translateX(.95rem); }
+    main { max-width: 1600px; margin: 0 auto; padding: 0 2rem 3rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1.25rem 1.5rem 1.5rem; }
+    .card.primary { border-top: 4px solid var(--brand); }
+    .card.reference { background: var(--surface-2); box-shadow: none; }
+    .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .9rem; }
+    .eyebrow { display: block; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--brand); margin-bottom: .15rem; }
+    .reference .eyebrow { color: var(--muted); }
+    h2 { margin: 0; font-size: 1.25rem; color: var(--text-strong); }
+    .reference h2 { font-size: 1.1rem; }
+    .lede { margin: .25rem 0 0; color: var(--muted); font-size: .95rem; }
+    .muted { color: var(--muted); }
+
+    .chip { display: inline-flex; align-items: center; gap: .35rem; padding: .12rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+    .chip.pass { background: var(--pass-soft); color: var(--pass); }
+    .chip.fail { background: var(--fail-soft); color: var(--fail); }
+    .chip.prequal { background: var(--pending-soft); color: var(--pending); }
+    .chip.gap { background: var(--gap-soft); color: var(--gap); }
+    .chip.checking { background: var(--pending-soft); color: var(--pending); }
+    .chip.idle { background: var(--border); color: var(--muted); }
+
+    /* Simulator */
+    .sim-options { display: grid; grid-template-columns: auto 1fr 1fr; gap: .75rem; margin-bottom: 1rem; }
+    .sim-col { display: grid; gap: .75rem; }
+    .guest-row { display: flex; flex-direction: column; align-items: flex-start; gap: .85rem; }
+    .flags { display: flex; flex-wrap: wrap; gap: .35rem 1.1rem; margin-top: .85rem; padding-top: .85rem; border-top: 1px solid var(--border); font-size: .85rem; }
+    .flags label { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
+    .flags input { accent-color: var(--brand); margin: 0; }
+    .flags label:has(input:disabled) { cursor: not-allowed; }
+    fieldset:not([disabled]) .seg input:disabled + label,
+    fieldset:not([disabled]) .flags label:has(input:disabled) { opacity: .45; }
+    fieldset { border: 1px solid var(--border); border-radius: 8px; margin: 0; padding: .45rem .75rem .7rem; background: var(--surface-2); }
+    legend { font-weight: 600; font-size: .85rem; padding: 0 .25rem; color: var(--text-strong); }
+    .seg { display: flex; flex-wrap: wrap; gap: .35rem; }
+    .seg input { position: absolute; opacity: 0; }
+    .seg label { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: .28rem .65rem; cursor: pointer; font-size: .85rem; }
+    .seg input:not(:disabled) + label:hover { border-color: var(--brand); }
+    .seg input:disabled + label { cursor: not-allowed; }
+    .seg input:checked + label { background: var(--brand); border-color: var(--brand); color: var(--surface); font-weight: 600; }
+    .seg input:focus-visible + label { outline: 3px solid var(--brand); outline-offset: 2px; }
+    fieldset[disabled] { opacity: .45; }
+
+    .sim-output { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .result { border-radius: 10px; padding: 1rem 1.25rem; border-left: 5px solid; }
+    .result.pass { background: var(--pass-soft); border-color: var(--pass); }
+    .result.fail { background: var(--fail-soft); border-color: var(--fail); }
+    .result.prequal { background: var(--pending-soft); border-color: var(--pending); }
+    .result.gap { background: var(--gap-soft); border-color: var(--gap); }
+    .result.checking { background: var(--pending-soft); border-color: var(--pending); }
+    .result h3 { margin: .45rem 0 .15rem; font-size: 1.25rem; color: var(--text-strong); }
+    .result p { margin: 0; }
+    .mock { border: 1px dashed var(--border); border-radius: 10px; padding: .8rem 1rem; display: flex; flex-direction: column; justify-content: space-between; }
+    .mock-label { font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    .mock .bar { display: flex; justify-content: flex-end; gap: .5rem; align-items: center; margin-top: .75rem; }
+    .btn { border: 1px solid transparent; border-radius: 6px; padding: .45rem .9rem; font-weight: 600; font-size: .88rem; font-family: inherit; }
+    .btn.primary { background: var(--brand); color: var(--surface); }
+    .btn.secondary { background: transparent; border-color: var(--brand); color: var(--brand); }
+    .btn.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+    .btn[disabled] { background: var(--border); color: var(--muted); border-color: var(--border); cursor: not-allowed; }
+    .btn:is([data-book], [data-add-guest]) { cursor: pointer; }
+    .hint { font-size: .82rem; margin-top: .4rem; text-align: right; color: var(--muted); min-height: 1.2em; }
+    .redirect { display: flex; align-items: center; gap: .6rem; padding: .5rem .8rem; border-radius: 6px; background: var(--pending-soft); color: var(--pending); font-weight: 600; font-size: .9rem; }
+    .spinner { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+    /* Rules in effect */
+    .rule-count { font-size: .85rem; color: var(--muted); white-space: nowrap; }
+    .rules { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .6rem; }
+    .rule { border: 1px solid var(--border); border-radius: 8px; padding: .65rem .8rem; transition: opacity .2s, border-color .2s, background .2s; opacity: .62; }
+    .rule.active { opacity: 1; border-color: var(--brand); background: var(--brand-soft); }
+    .rule.active.assumption, .rule.active.gap { border-color: var(--gap); background: var(--gap-soft); }
+    .rule-top { display: flex; align-items: baseline; gap: .5rem; margin-bottom: .15rem; }
+    abbr[data-tip] { font-weight: 700; text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
+    /* Easter egg: each piece rises to --peak, drifts by --dx, then falls off the bottom. */
+    .confetti { position: fixed; inset: 0; z-index: 2000; pointer-events: none; overflow: hidden; }
+    .confetti i { position: absolute; bottom: -20px; animation-name: confetti-burst; animation-fill-mode: both; animation-timing-function: linear; }
+    @keyframes confetti-burst {
+        0%   { transform: translate(0, 0) rotate(0); animation-timing-function: cubic-bezier(.15, .7, .35, 1); }
+        40%  { transform: translate(calc(var(--dx) * .6), var(--peak)) rotate(calc(var(--spin) * .4)); animation-timing-function: cubic-bezier(.55, 0, .85, .35); }
+        100% { transform: translate(var(--dx), 20vh) rotate(var(--spin)); opacity: .9; }
+    }
+    .tooltip { position: fixed; z-index: 1000; max-width: 320px; padding: .35rem .6rem; border-radius: 6px; background: var(--text-strong); color: var(--surface); font-size: .8rem; font-weight: 500; line-height: 1.35; pointer-events: none; box-shadow: 0 4px 12px rgb(0 0 0 / .25); }
+    /* Disabled controls get no mouse events, so the hover goes to the label or wrapper that holds the tooltip. */
+    .btn[disabled], input:disabled { pointer-events: none; }
+    .tip-wrap { display: inline-flex; cursor: not-allowed; }
+    .rule-id { font-size: .72rem; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .rule b { color: var(--text-strong); font-size: .92rem; }
+    .rule p { margin: 0; font-size: .85rem; color: var(--muted); }
+
+    /* Tab group B (sections): segmented control, the top of the hierarchy */
+    .tabs-primary { display: flex; flex-wrap: wrap; gap: .25rem; padding: .3rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 1.25rem; }
+    .tabs-primary button { flex: 1 1 auto; background: none; border: 0; border-radius: 7px; padding: .55rem 1rem; font: inherit; font-weight: 600; color: var(--muted); cursor: pointer; }
+    .tabs-primary button:hover { color: var(--text-strong); }
+    .tabs-primary button[aria-selected="true"] { background: var(--surface); color: var(--text-strong); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+    .tabs-primary button:focus-visible { outline: 3px solid var(--brand); outline-offset: 1px; }
+    .count { display: inline-block; min-width: 1.5em; margin-left: .35rem; padding: 0 .4rem; border-radius: 999px; background: var(--border); color: var(--muted); font-size: .72rem; font-weight: 700; text-align: center; }
+    [aria-selected="true"] .count { background: var(--brand-soft); color: var(--brand); }
+    [role="tabpanel"] > .lede:first-child { margin: 0 0 .9rem; }
+
+    /* Tab group A (scenario views): underline tabs, one level down */
+    .view-switch { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+
+    /* Tabs */
+    .tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+    .tabs button { background: none; border: 0; border-bottom: 3px solid transparent; padding: .5rem .9rem; font: inherit; color: var(--muted); cursor: pointer; }
+    .tabs button[aria-selected="true"] { color: var(--brand); border-color: var(--brand); font-weight: 600; }
+    .tabs button:focus-visible { outline: 3px solid var(--brand); outline-offset: -3px; }
+    [role="tabpanel"][hidden] { display: none; }
+    .chart-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
+    .chart-grid.single { grid-template-columns: minmax(0, 1fr); }
+    .chart { margin: 0; text-align: center; min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 1rem; background: var(--surface-2); transition: opacity .2s; }
+    /* Safety net: on narrow screens, scale a chart down instead of scrolling sideways. */
+    .chart svg { max-width: 100%; height: auto; }
+    .chart figcaption { text-align: left; font-weight: 600; color: var(--text-strong); margin-bottom: .75rem; }
+    .step { display: inline-block; margin-right: .4rem; padding: .05rem .45rem; border-radius: 4px; background: var(--brand-soft); color: var(--brand); font-size: .75rem; letter-spacing: .04em; text-transform: uppercase; }
+    .chart.off-path { opacity: .4; }
+    .guest-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; font-weight: 400; }
+    .legend { font-size: .85rem; color: var(--muted); margin: -.25rem 0 1rem; }
+
+    /* Path highlight on the logic chart */
+    #logic-chart.tracing g.node { opacity: .3; transition: opacity .2s; }
+    #logic-chart.tracing g.node.on-path { opacity: 1; }
+    #logic-chart g.node.on-path rect, #logic-chart g.node.on-path polygon,
+    #logic-chart g.node.on-path circle, #logic-chart g.node.on-path path { stroke: #4a6a96 !important; stroke-width: 3px !important; }
+
+    /* Tables */
+    table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+    #combo-body tr, #guest-body tr { cursor: pointer; }
+    .table-title { margin: 1.5rem 0 .6rem; font-size: 1.05rem; color: var(--text-strong); }
+    #combo-body tr:hover, #combo-body tr:focus-visible, #guest-body tr:hover, #guest-body tr:focus-visible { background: var(--brand-soft); outline: none; }
+    .filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+    .filters button { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: .25rem .75rem; cursor: pointer; font: inherit; font-size: .84rem; }
+    .edge-toggle { display: inline-flex; align-items: center; gap: .4rem; margin-left: auto; font-size: .84rem; color: var(--muted); cursor: pointer; }
+    .edge-toggle input { accent-color: var(--brand); margin: 0; }
+    .filter-label { align-self: center; font-size: .84rem; font-weight: 600; color: var(--text-strong); margin-right: .25rem; }
+    .filters button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: var(--surface); }
+
+    .sev { font-weight: 700; font-size: .7rem; padding: .1rem .45rem; border-radius: 4px; letter-spacing: .04em; }
+    .sev.high { background: var(--fail-soft); color: var(--fail); }
+    .sev.med { background: var(--gap-soft); color: var(--gap); }
+    .sev.low { background: var(--border); color: var(--muted); }
+    .sev.done { background: var(--pass-soft); color: var(--pass); }
+    tr.group th { background: var(--surface-2); font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+
+    code { background: var(--bg); padding: .05rem .3rem; border-radius: 4px; font-size: .85em; }
+
+    @media (max-width: 1000px) { .sim-options { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 700px) { .sim-options, .sim-output { grid-template-columns: 1fr; } header, main { padding-left: 1rem; padding-right: 1rem; } }
+
+    @media print {
+        body { background: #fff; }
+        .card { box-shadow: none; break-inside: avoid; }
+        #workspace .tabs-primary, .tabs, .filters { display: none !important; }
+        [role="tabpanel"][hidden] { display: block; }
+        .rule { opacity: 1; }
+    }
+</style>
+</head>
+<body>
+<header>
+    <h1>Tour Credit Qualification</h1>
+    <p>When an agent can book a tour, what the agent sees, and which decisions the business still owes us.</p>
+    <button type="button" class="theme-toggle" id="theme-toggle" role="switch" aria-checked="false">Dark mode <span class="track" aria-hidden="true"></span></button>
+</header>
+
+<main>
+    <section id="workspace" class="card" aria-label="Credit qualification workspace">
+        <!-- Tab group B: sections -->
+        <div class="tabs-primary" role="tablist" aria-label="Sections">
+            <button role="tab" id="tab-b-sim" aria-controls="panel-b-sim" aria-selected="true">Simulator</button>
+            <button role="tab" id="tab-b-combo" aria-controls="panel-b-combo" aria-selected="false" tabindex="-1">Guest Combinations <span class="count" id="combo-count"></span></button>
+            <button role="tab" id="tab-b-gaps" aria-controls="panel-b-gaps" aria-selected="false" tabindex="-1">Open Questions <span class="count">0</span></button>
+        </div>
+
+        <!-- B1: Simulator -->
+        <div role="tabpanel" id="panel-b-sim" aria-labelledby="tab-b-sim">
+        <p class="lede">Pick a scenario. Then switch views below to see the rules, the system logic, or the agent's screen.</p>
+        <form class="sim-options" onsubmit="return false">
+            <div class="sim-col">
+                <fieldset>
+                    <legend>Owner?</legend>
+                    <div class="seg" data-name="owner" role="radiogroup" aria-label="Owner"></div>
+                </fieldset>
+                <fieldset id="fs-count">
+                    <legend>Valid guests</legend>
+                    <div class="seg" data-name="count" role="radiogroup" aria-label="Valid guests"></div>
+                </fieldset>
+                <fieldset id="fs-location">
+                    <legend>Location runs Pre-Qual?</legend>
+                    <div class="seg" data-name="location" role="radiogroup" aria-label="Location runs Pre-Qual"></div>
+                </fieldset>
+            </div>
+            <fieldset id="fs-g1">
+                <legend>Guest 1 score <span class="muted">(names[0])</span></legend>
+                <div class="guest-row">
+                    <div class="seg" data-name="g1.type" role="radiogroup" aria-label="Guest 1 score type"></div>
+                    <div class="seg" data-name="g1.result" role="radiogroup" aria-label="Guest 1 result"></div>
+                </div>
+                <div class="flags">
+                    <label><input type="checkbox" data-name="g1.req">Pre-screen eligible</label>
+                    <label><input type="checkbox" data-name="g1.pq">Pre-Qual eligible</label>
+                </div>
+            </fieldset>
+            <fieldset id="fs-g2">
+                <legend>Guest 2 score <span class="muted">(names[1])</span></legend>
+                <div class="guest-row">
+                    <div class="seg" data-name="g2.type" role="radiogroup" aria-label="Guest 2 score type"></div>
+                    <div class="seg" data-name="g2.result" role="radiogroup" aria-label="Guest 2 result"></div>
+                </div>
+                <div class="flags">
+                    <label><input type="checkbox" data-name="g2.req">Pre-screen eligible</label>
+                    <label><input type="checkbox" data-name="g2.pq">Pre-Qual eligible</label>
+                </div>
+            </fieldset>
+        </form>
+        <div class="sim-output">
+            <div id="result" class="result" role="status" aria-live="polite"></div>
+            <div class="mock" aria-label="Footer preview">
+                <span class="mock-label">What the agent sees</span>
+                <div>
+                    <div class="bar" id="mock-bar"></div>
+                    <div class="hint" id="mock-hint"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tab group A: views of the current scenario -->
+        <div class="view-switch">
+        <div class="tabs" role="tablist" aria-label="Scenario views">
+            <button role="tab" id="tab-a-rules" aria-controls="panel-a-rules" aria-selected="true">Rules in effect <span class="count" id="rule-count"></span></button>
+            <button role="tab" id="tab-logic" aria-controls="panel-logic" aria-selected="false" tabindex="-1">Decision logic (system)</button>
+            <button role="tab" id="tab-ux" aria-controls="panel-ux" aria-selected="false" tabindex="-1">Agent experience (UI)</button>
+        </div>
+
+        <div role="tabpanel" id="panel-a-rules" aria-labelledby="tab-a-rules">
+            <p class="lede">Highlighted rules decide the current scenario.</p>
+            <ul class="rules" id="rules"></ul>
+        </div>
+
+        <div role="tabpanel" id="panel-logic" aria-labelledby="tab-logic" hidden>
+            <p class="lede">Read each chart from top to bottom. The blue outline traces the current scenario.</p>
+            <p class="legend"><strong>Pass letter</strong> = A or B. <strong>PS-PC</strong> / <strong>PQ-PC</strong> = Pre-screen / Pre-Qual Process Complete. <strong>PC</strong> = a PQ-PC, or a PS-PC at a location without Pre-Qual. A PC passes only under R11 or R16. <strong>Pre-screen eligible</strong> = <code>softCreditScoreRequestEligible</code>. <strong>Pre-Qual eligible</strong> = <code>softCreditScorePreQualEligible</code>.</p>
+            <div class="chart-grid" id="logic-chart">
+                <figure class="chart">
+                    <figcaption><span class="step">Main</span> Can the agent book?</figcaption>
+<pre class="mermaid">
+flowchart TD
+    Start([Book check starts]) --> Owner{"Owner?"}
+    Owner -- No --> Status[["Each guest's status<br/>(Guest status chart)"]]
+    Owner -- Yes --> OwnPass(["✅ PASS<br/>Owners always qualify"])
+    Status --> C0{"Guest 1 needs<br/>a background pull?"}
+    C0 -- Yes --> Bg1["⏳ Pre-screen or rescore<br/>Guest 1 in the background<br/>↺ then re-run"]
+    C0 -- No --> C1{"Any guest passes,<br/>or both PC?"}
+    C1 -- No --> C2{"Guest 2 needs<br/>a background pull?"}
+    C1 -- Yes --> AnyPass(["✅ PASS<br/>No other pulls run"])
+    C2 -- Yes --> Bg["⏳ Pre-screen or rescore<br/>Guest 2 in the background<br/>↺ then re-run"]
+    C2 -- No --> C3{"Any guest<br/>needs Pre-Qual?"}
+    C3 -- Yes --> PQ["⏳ Qualify Prospect page<br/>G1 first, then G2<br/>↺ then re-run<br/><i>Error: no change</i>"]
+    C3 -- No --> Fail(["❌ FAIL<br/>No guest qualifies"])
+    classDef gap fill:#f5ecd8,stroke:#8a6a2c,stroke-dasharray: 4 3,color:#4d3b17
+    classDef pass fill:#e6efe7,stroke:#3f6f4c,color:#22402b
+    classDef fail fill:#f4e5e3,stroke:#9b4f4f,color:#572c2c
+    classDef pending fill:#e5ebf3,stroke:#4a6a96,color:#2a3d57
+    classDef jump fill:#eeeae4,stroke:#77706a,color:#3b3632
+    class OwnPass,AnyPass pass
+    class Fail fail
+    class Bg1,Bg,PQ pending
+    class Status jump
+</pre>
+                </figure>
+                <figure class="chart">
+                    <figcaption><span class="step">Guest status</span> Runs for Guest 1, then Guest 2 if Guest 1 does not pass
+                        <div class="guest-chips" id="guest-chips"></div></figcaption>
+<pre class="mermaid">
+flowchart TD
+    S0{"Has a score?"} -- No --> Screen["⏳ Needs pre-screen"]
+    S0 -- Yes --> S1{"Pass letter?"}
+    S1 -- No --> S2{"Pre-Qual<br/>Process Complete?"}
+    S1 -- Yes --> GPass(["✅ Passes"])
+    S2 -- Yes --> GPC(["PC<br/>One guest: ✅ passes<br/>Two guests: ✅ only if<br/>the other is PC or passes"])
+    S2 -- No --> S3{"Pre-screen<br/>score?"}
+    S3 -- Yes --> S4{"Pre-screen<br/>eligible?"}
+    S3 -- "No: Pre-Qual fail" --> S8{"Location runs<br/>Pre-Qual?"}
+    S8 -- Yes --> S6
+    S8 -- No --> GFail
+    S4 -- No --> S5{"Pre-screen<br/>Process Complete?"}
+    S4 -- Yes --> Rescore["⏳ Needs rescore"]
+    S5 -- No --> GFailPS(["❌ Fails"])
+    S5 -- Yes --> S7{"Location runs<br/>Pre-Qual?"}
+    S7 -- No --> GPCx(["PC<br/>Same as Pre-Qual<br/>Process Complete"])
+    S7 -- Yes --> S6{"Pre-Qual<br/>eligible?"}
+    S6 -- Yes --> GPQ["⏳ Needs Pre-Qual"]
+    S6 -- No --> GFail(["❌ Fails"])
+    classDef gap fill:#f5ecd8,stroke:#8a6a2c,stroke-dasharray: 4 3,color:#4d3b17
+    classDef pass fill:#e6efe7,stroke:#3f6f4c,color:#22402b
+    classDef fail fill:#f4e5e3,stroke:#9b4f4f,color:#572c2c
+    classDef pending fill:#e5ebf3,stroke:#4a6a96,color:#2a3d57
+    classDef jump fill:#eeeae4,stroke:#77706a,color:#3b3632
+    class GPass pass
+    class GFail,GFailPS fail
+    class Screen,Rescore,GPQ pending
+    class GPC,GPCx jump
+</pre>
+                </figure>
+            </div>
+        </div>
+
+        <div role="tabpanel" id="panel-ux" aria-labelledby="tab-ux" hidden>
+            <p class="lede">The proposed agent journey. Read from top to bottom. Each ↺ step runs the rule again.</p>
+            <div class="chart-grid single">
+                <figure class="chart">
+<pre class="mermaid">
+flowchart TD
+    A([Agent opens prospect]) --> C{"Prospect<br/>qualifies?"}
+    C -- Yes --> D["✅ Status: Ready to book<br/>Names the qualifying guest"]
+    D --> E[Agent clicks Book]
+    E --> F{"Server re-check<br/>still passes?"}
+    F -- Yes --> G(["Booking opens"])
+    F -- No --> R1["↺ Show the new result"]
+    C -- No --> B0{"Pre-screen or<br/>rescore needed?"}
+    B0 -- Yes --> BG["⏳ Checking credit…<br/>Runs in the background<br/>Book stays disabled<br/>↺ Result updates on the page"]
+    B0 -- No --> P{"Pre-Qual<br/>needed?"}
+    P -- Yes --> H["⏳ App opens the<br/>Qualify Prospect page"]
+    H --> J["Pre-Qual: Guest 1, then Guest 2 if needed<br/>↺ New score re-runs the rule<br/><i>Declined, ineligible, or error: no change</i>"]
+    P -- No --> K{"One guest<br/>only?"}
+    K -- Yes --> M["❌ Reason next to Book<br/>Action: Add guest<br/>↺ New guest re-runs the rule"]
+    K -- No --> N(["❌ Book disabled<br/>Reason + next step"])
+    classDef gap fill:#f5ecd8,stroke:#8a6a2c,stroke-dasharray: 4 3,color:#4d3b17
+    classDef pass fill:#e6efe7,stroke:#3f6f4c,color:#22402b
+    classDef fail fill:#f4e5e3,stroke:#9b4f4f,color:#572c2c
+    classDef pending fill:#e5ebf3,stroke:#4a6a96,color:#2a3d57
+    classDef jump fill:#eeeae4,stroke:#77706a,color:#3b3632
+    class D,G pass
+    class M,N fail
+    class BG,H,J pending
+    class R1 jump
+</pre>
+                </figure>
+            </div>
+        </div>
+        </div>
+        </div>
+
+        <!-- B2: Guest Combinations -->
+        <div role="tabpanel" id="panel-b-combo" aria-labelledby="tab-b-combo" hidden>
+        <p class="lede">The simulator and these tables share one set of functions, so they cannot disagree. Click a row to load it into the simulator.</p>
+        <div class="filters" id="combo-location" role="group" aria-label="Location runs Pre-Qual?">
+            <span class="filter-label">Location runs Pre-Qual?</span>
+            <button data-location="true" aria-pressed="true">Yes</button>
+            <button data-location="false" aria-pressed="false">No</button>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Combination tables">
+            <button role="tab" id="tab-c-outcome" aria-controls="panel-c-outcome" aria-selected="true">Prospect outcome <span class="count" id="outcome-count"></span></button>
+            <button role="tab" id="tab-c-guest" aria-controls="panel-c-guest" aria-selected="false" tabindex="-1">Guest status <span class="count" id="guest-count"></span></button>
+        </div>
+        <div role="tabpanel" id="panel-c-outcome" aria-labelledby="tab-c-outcome">
+        <p class="lede">Every pair of guest statuses gives one prospect outcome. The table lists only pairs that a prospect can reach at the selected location type. <b>Returning only</b> rows need an earlier visit: a score older than 120 days, or a Pre-Qual score from a location with Pre-Qual. A new prospect cannot reach them, because Guest 1 always runs first.</p>
+        <div class="filters" id="outcome-filters" role="group" aria-label="Filter by outcome">
+            <button data-filter="all" aria-pressed="true">All</button>
+            <button data-filter="pass" aria-pressed="false">✅ Pass</button>
+            <button data-filter="fail" aria-pressed="false">❌ Fail</button>
+            <button data-filter="checking" aria-pressed="false">⏳ Checking credit</button>
+            <button data-filter="prequal" aria-pressed="false">⏳ Pre-Qual</button>
+            <label class="edge-toggle"><input type="checkbox" id="show-returning">Show returning-prospect edge cases <span class="count" id="returning-count"></span></label>
+        </div>
+        <table>
+            <thead><tr><th>Guests</th><th>Guest 1 status</th><th>Guest 2 status</th><th>Outcome</th><th>Agent message</th><th>Occurs</th></tr></thead>
+            <tbody id="combo-body"></tbody>
+        </table>
+        </div>
+        <div role="tabpanel" id="panel-c-guest" aria-labelledby="tab-c-guest" hidden>
+        <p class="lede">Each score and flag combination gives one guest status. The Prospect outcome tab uses these statuses. At a location without Pre-Qual, no new Pre-Qual runs, and a PS-PC counts as PC. An existing Pre-Qual score still counts (R18).</p>
+        <table>
+            <thead><tr><th>Score</th><th>Pre-screen eligible</th><th>Pre-Qual eligible</th><th>One guest</th><th>Two guests</th></tr></thead>
+            <tbody id="guest-body"></tbody>
+        </table>
+        </div>
+        </div>
+
+        <!-- B3: Open Questions -->
+        <div role="tabpanel" id="panel-b-gaps" aria-labelledby="tab-b-gaps" hidden>
+        <p class="lede">Open questions, sorted by impact. <b>High</b> means the answer changes a booking outcome.</p>
+        <table>
+            <thead><tr><th>#</th><th>Status</th><th>Question</th><th>Answer or proposed default</th></tr></thead>
+            <tbody>
+                <tr><td colspan="4" class="muted">No open questions. Every decision is now a rule.</td></tr>
+            </tbody>
+        </table>
+        </div>
+
+    </section>
+</main>
+
+<script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+
+    const SCORE = { N: 'None', PS: 'Pre-screen', PQ: 'Pre-Qual' };
+    const RESULT = { P: 'Pass', F: 'Fail', PC: 'Process Complete' };
+    const STATUS = {
+        pass:    { label: 'Passes',           cls: 'pass' },
+        fail:    { label: 'Fails',            cls: 'fail' },
+        screen:  { label: 'Needs pre-screen', cls: 'checking' },
+        rescore: { label: 'Needs rescore',    cls: 'checking' },
+        prequal: { label: 'Needs Pre-Qual',   cls: 'prequal' },
+        pc:      { label: 'Process complete',  cls: 'idle' }
+    };
+    const OUTCOME = {
+        pass:     { chip: '✅ Pass' },
+        fail:     { chip: '❌ Fail' },
+        checking: { chip: '⏳ Checking credit' },
+        prequal:  { chip: '⏳ Pre-Qual' }
+    };
+    const RULES = [
+        { id: 'R1',  kind: 'rule', title: 'Owners always qualify', text: 'An owner passes without a score check, even with a failing score.' },
+        { id: 'R2',  kind: 'rule', title: 'A single guest must pass', text: 'With one guest, that guest\'s status decides the result.' },
+        { id: 'R3',  kind: 'rule', title: 'Guest 1 passes, so the check ends', text: 'With two guests, a passing Guest 1 qualifies the prospect. The system does not score Guest 2, and any Guest 2 score does not matter.' },
+        { id: 'R4',  kind: 'rule', title: 'Otherwise, Guest 2 must pass', text: 'If Guest 1 does not pass, Guest 2 decides the result.' },
+        { id: 'R5',  kind: 'rule', title: 'No score: run a pre-screen', text: 'The system runs the pre-screen in the background.' },
+        { id: 'R6',  kind: 'rule', title: 'Pre-screen pass letter: the guest passes', text: 'No Pre-Qual is needed.' },
+        { id: 'R7',  kind: 'rule', title: 'Pre-screen eligible: rescore', text: 'A pre-screen fail or PS-PC with softCreditScoreRequestEligible gets a background rescore.' },
+        { id: 'R8',  kind: 'rule', title: 'PS-PC and Pre-Qual eligible: run a Pre-Qual', text: 'A PS-PC that is not pre-screen eligible, but has softCreditScorePreQualEligible, gets a Pre-Qual. A pre-screen fail never gets a Pre-Qual.' },
+        { id: 'R9',  kind: 'rule', title: 'No eligible pull: the guest fails', text: 'A pre-screen fail that is not pre-screen eligible fails. At a location with Pre-Qual, a PS-PC with neither flag fails.' },
+        { id: 'R10', kind: 'rule', title: 'A Pre-Qual letter decides', text: 'A Pre-Qual pass letter passes. A Pre-Qual fail letter fails, unless R17 applies.' },
+        { id: 'R11', kind: 'rule', title: 'PC passes a single guest', text: 'With one guest, a PQ-PC passes. At a location without Pre-Qual, a PS-PC passes too.' },
+        { id: 'R12', kind: 'rule', title: 'PC alone does not pass two guests', text: 'With two guests, a PC counts as passing only if the other guest has a PC or better. A fail on the other guest blocks it.' },
+        { id: 'R13', kind: 'rule', title: 'One Pre-Qual action for both guests', text: 'Guest 1 runs first. Guest 2 runs only if Guest 1 does not pass.' },
+        { id: 'R14', kind: 'rule', title: 'No Pre-Qual when Guest 2 passes', text: 'A passing Guest 2 cancels the Guest 1 Pre-Qual.' },
+        { id: 'R15', kind: 'rule', title: 'An unfinished Pre-Qual changes nothing', text: 'Declined, ineligible, or error: the guest keeps the current status.' },
+        { id: 'R16', kind: 'rule', title: 'Both guests PC or better: the prospect passes', text: 'If both guests have a PC, the prospect qualifies. If one guest passes, R3 or R4 already qualifies the prospect.' },
+        { id: 'R17', kind: 'rule', title: 'Pre-Qual fail and Pre-Qual eligible: run a new Pre-Qual', text: 'At a location with Pre-Qual, a Pre-Qual fail letter with softCreditScorePreQualEligible gets a new Pre-Qual.' },
+        { id: 'R18', kind: 'rule', title: 'No Pre-Qual at this location: a PS-PC counts as PC', text: 'At a location without Pre-Qual, no new Pre-Qual runs. A PS-PC that is pre-screen eligible gets a rescore first (R7). Otherwise it follows R11, R12, and R16. An existing Pre-Qual score from another location still counts: a pass letter passes, a PQ-PC is a PC, and a fail letter fails. An API endpoint tells the app if the location runs Pre-Qual.' },
+        { id: 'R19', kind: 'rule', title: 'Background pulls run before any Pre-Qual', text: 'If Guest 1 needs a Pre-Qual and Guest 2 needs a pre-screen or rescore, the Guest 2 pull runs first.' },
+        { id: 'R20', kind: 'rule', title: 'Guest 1 always runs first', text: 'If Guest 1 needs a pre-screen or rescore, it runs first, even if Guest 2 already passes. Guest 2 is checked only if Guest 1 does not pass.' }
+    ];
+
+    const reqApplies = g => g.type === 'PS' && g.result !== 'P';
+    const pqApplies = g => (g.type === 'PS' && g.result === 'PC') || (g.type === 'PQ' && g.result === 'F');
+    function scoreText(g) {
+        if (g.type === 'N') return 'No score';
+        if (g.result === 'PC') return g.type === 'PS' ? 'PS-PC' : 'PQ-PC';
+        return `${SCORE[g.type]} ${RESULT[g.result].toLowerCase()} letter`;
+    }
+
+    // Layer 1: one guest's score and flags give one status. Follows the Guest status chart.
+    function guestStatus(g, count, location = true) {
+        const path = ['S0'];
+        const rules = [];
+        const out = status => ({ status, path, rules });
+        if (g.type === 'N') { path.push('Screen'); rules.push('R5'); return out('screen'); }
+        path.push('S1');
+        if (g.result === 'P') { path.push('GPass'); rules.push(g.type === 'PS' ? 'R6' : 'R10'); return out('pass'); }
+        path.push('S2');
+        const processComplete = (node = 'GPC') => { path.push(node); rules.push(count === 1 ? 'R11' : 'R12'); return out(count === 1 ? 'pass' : 'pc'); };
+        if (g.type === 'PQ' && g.result === 'PC') return processComplete();
+        path.push('S3');
+        if (g.type === 'PS') {
+            path.push('S4');
+            if (g.req) { path.push('Rescore'); rules.push('R7'); return out('rescore'); }
+            path.push('S5');
+            if (g.result === 'F') { path.push('GFailPS'); rules.push('R9'); return out('fail'); }
+            path.push('S7');
+            if (!location) { rules.push('R18'); return processComplete('GPCx'); }
+        } else {
+            path.push('S8');
+            if (!location) { path.push('GFail'); rules.push('R10', 'R18'); return out('fail'); }
+        }
+        path.push('S6');
+        if (g.pq) { path.push('GPQ'); rules.push(g.type === 'PS' ? 'R8' : 'R17'); return out('prequal'); }
+        path.push('GFail'); rules.push(g.type === 'PS' ? 'R9' : 'R10'); return out('fail');
+    }
+
+    // Layer 2: the guest statuses give the prospect outcome. Follows the Main chart.
+    // Single source of truth for the simulator, the rules card, both tables, and the path highlight.
+    function evaluate({ owner, count, location, g1, g2 }) {
+        const path = ['Start', 'Owner'];
+        const rules = [];
+        const guests = [];
+        const done = (outcome, title, message, ui) => ({ outcome, title, message, ui, path, rules: [...new Set(rules)], guests });
+
+        if (owner) {
+            path.push('OwnPass'); rules.push('R1');
+            return done('pass', 'Ready to book', 'Owners always qualify.', { book: true });
+        }
+
+        path.push('Status');
+        const check = (g, i) => {
+            const s = guestStatus(g, count, location);
+            path.push(...s.path); rules.push(...s.rules);
+            guests[i] = s.status;
+            return s.status;
+        };
+        const s1 = check(g1, 0);
+        const pullName = i => guests[i] === 'screen' ? 'pre-screen' : guests[i] === 'rescore' ? 'rescore' : null;
+
+        path.push('C0');
+        if (pullName(0)) {
+            path.push('Bg1'); rules.push(count === 1 ? 'R2' : 'R20');
+            let msg = `The system runs a ${pullName(0)} for Guest 1 in the background. The check re-runs when the score returns.`;
+            if (count === 2) msg += ' Guest 2 is checked only if Guest 1 does not pass.';
+            return done('checking', 'Checking credit', msg, { book: false, busy: 'Checking credit for Guest 1…' });
+        }
+
+        path.push('C1');
+        if (count === 1) rules.push('R2');
+        else if (s1 === 'pass') rules.push('R3');
+        else { rules.push('R4'); check(g2, 1); }
+
+        const name = i => `Guest ${i + 1}`;
+        const needing = status => [0, 1].filter(i => guests[i] === status).map(name);
+
+        if (guests[0] === 'pc' && guests[1] === 'pc') {
+            path.push('AnyPass'); rules.push('R16');
+            return done('pass', 'Ready to book', 'Both guests have a Process Complete score.', { book: true });
+        }
+
+        const passIdx = guests.indexOf('pass');
+        if (passIdx >= 0) {
+            path.push('AnyPass');
+            let msg = count === 1 ? 'Guest 1 qualifies.' : passIdx === 0 ? 'Guest 1 qualifies. Guest 2 does not matter.' : 'Guest 2 qualifies.';
+            if (passIdx === 1 && s1 === 'prequal') { rules.push('R14'); msg += ' Guest 1 gets no Pre-Qual.'; }
+            return done('pass', 'Ready to book', msg, { book: true });
+        }
+
+        path.push('C2');
+        const prequal = needing('prequal');
+        if (pullName(1)) {
+            path.push('Bg');
+            if (prequal.length) rules.push('R19');
+            return done('checking', 'Checking credit', `The system runs a ${pullName(1)} for Guest 2 in the background. The check re-runs when the score returns.`,
+                { book: false, busy: 'Checking credit for Guest 2…' });
+        }
+
+        path.push('C3');
+        if (prequal.length) {
+            path.push('PQ'); rules.push('R15');
+            if (prequal.length === 2) rules.push('R13');
+            const msg = prequal.length === 2
+                ? 'Both guests need a Pre-Qual. The app opens the Qualify Prospect page. Guest 1 runs first. Guest 2 runs only if Guest 1 does not pass.'
+                : `${prequal[0]} needs a Pre-Qual. The app opens the Qualify Prospect page automatically.`;
+            return done('prequal', 'Pre-Qual needed', msg, { book: false, redirect: `Opening the Qualify Prospect page for ${prequal[0]}…` });
+        }
+
+        path.push('Fail');
+        return count === 1
+            ? done('fail', 'Not eligible yet', 'Guest 1 does not meet the tour requirement.', { book: false, secondary: 'Add guest', hint: 'Add a second guest to check eligibility.' })
+            : done('fail', 'Not eligible', 'Neither guest meets the tour requirement.', { book: false, hint: 'Share the result with the guests. No further action applies.' });
+    }
+
+    // ----- Simulator controls -----
+    // Default scenario: the prospect that started this work (Guest 1 A9, Guest 2 D7).
+    const state = {
+        owner: false, count: 2, location: true,
+        g1: { type: 'PS', result: 'P', req: false, pq: false },
+        g2: { type: 'PS', result: 'F', req: false, pq: false }
+    };
+    const OPTIONS = {
+        owner: [[true, 'Yes'], [false, 'No']],
+        location: [[true, 'Yes'], [false, 'No']],
+        count: [[1, 'One'], [2, 'Two']],
+        type: Object.entries(SCORE),
+        result: Object.entries(RESULT)
+    };
+    // The simulator and the Guest Combinations tables share this one location value.
+    function setLocation(runsPreQual) {
+        state.location = runsPreQual;
+    }
+    let refreshTables = () => {};
+    const getField = key => key.split('.').reduce((o, k) => o[k], state);
+    const setField = (key, value) => {
+        const keys = key.split('.');
+        const last = keys.pop();
+        keys.reduce((o, k) => o[k], state)[last] = value;
+    };
+
+    document.querySelectorAll('.seg[data-name]').forEach(host => {
+        const key = host.dataset.name;
+        const name = key.replace('.', '-');
+        OPTIONS[key.split('.').pop()].forEach(([value, text], i) => host.insertAdjacentHTML('beforeend',
+            `<input type="radio" name="${name}" id="${name}-${i}" value="${value}"><label for="${name}-${i}">${text}</label>`));
+        host.addEventListener('change', e => {
+            const v = e.target.value;
+            if (key === 'location') setLocation(v === 'true');
+            else setField(key, key === 'owner' ? v === 'true' : key === 'count' ? Number(v) : v);
+            render();
+        });
+    });
+    document.querySelectorAll('.flags input').forEach(cb => cb.addEventListener('change', () => {
+        setField(cb.dataset.name, cb.checked);
+        render();
+    }));
+
+    // ----- Acronyms -----
+    const GLOSSARY = {
+        'PS-PC': 'Pre-screen Process Complete',
+        'PQ-PC': 'Pre-Qual Process Complete',
+        PC: 'Process Complete: a PQ-PC, or a PS-PC at a location without Pre-Qual',
+        PS: 'Pre-screen',
+        PQ: 'Pre-Qual',
+        G1: 'Guest 1',
+        G2: 'Guest 2',
+        API: 'Application Programming Interface',
+        UI: 'User Interface'
+    };
+    const ACRONYM = new RegExp(`\\b(${Object.keys(GLOSSARY).join('|')}|R\\d{1,2})\\b`, 'g');
+    const meaning = term => GLOSSARY[term] ?? `Rule ${term.slice(1)}: ${RULES.find(r => r.id === term)?.title}`;
+
+    // Wraps each acronym in a bold <abbr> with a tooltip. Skips code, rule card ids, unrendered Mermaid source, and SVG text.
+    function markAcronyms(root) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+            acceptNode(n) {
+                const p = n.parentElement;
+                if (!p || p.closest('script, style, code, abbr, textarea, title, .rule-id')) return NodeFilter.FILTER_REJECT;
+                if (p.namespaceURI !== 'http://www.w3.org/1999/xhtml') return NodeFilter.FILTER_REJECT;
+                if (p.closest('pre.mermaid') && !p.closest('foreignObject')) return NodeFilter.FILTER_REJECT;
+                ACRONYM.lastIndex = 0;
+                return ACRONYM.test(n.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+            }
+        });
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        for (const n of nodes) {
+            const frag = document.createDocumentFragment();
+            let last = 0;
+            for (const m of n.data.matchAll(ACRONYM)) {
+                frag.append(n.data.slice(last, m.index));
+                const abbr = document.createElement('abbr');
+                abbr.dataset.tip = meaning(m[0]);
+                abbr.textContent = m[0];
+                frag.append(abbr);
+                last = m.index + m[0].length;
+            }
+            frag.append(n.data.slice(last));
+            n.replaceWith(frag);
+        }
+    }
+
+    // Disables a control and shows the reason as a tooltip. A null reason enables it and removes the tooltip.
+    function setDisabled(el, reason, showReason = true) {
+        el.disabled = Boolean(reason);
+        const target = el.labels?.[0] ?? el;
+        const tip = reason && showReason ? reason : null;
+        if (tip) target.dataset.tip = tip;
+        else delete target.dataset.tip;
+    }
+
+    // ----- Easter egg: confetti on Book -----
+    const CONFETTI_COLORS = ['#f94144', '#f8961e', '#f9c74f', '#90be6d', '#43aa8b', '#577590', '#c77dff', '#ff70a6'];
+    const rand = (min, max) => min + Math.random() * (max - min);
+
+    function launchConfetti() {
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const layer = Object.assign(document.createElement('div'), { className: 'confetti' });
+        layer.setAttribute('aria-hidden', 'true');
+        let longest = 0;
+        for (let i = 0; i < 160; i++) {
+            const piece = document.createElement('i');
+            const duration = rand(2.2, 3.6);
+            const delay = rand(0, 0.35);
+            longest = Math.max(longest, duration + delay);
+            piece.style.cssText = `
+                left:${rand(0, 100)}vw; background:${CONFETTI_COLORS[i % CONFETTI_COLORS.length]};
+                width:${rand(6, 11)}px; height:${rand(8, 16)}px; border-radius:${Math.random() < .3 ? '50%' : '2px'};
+                --dx:${rand(-30, 30)}vw; --peak:${rand(-110, -55)}vh; --spin:${rand(-3, 3) * 360}deg;
+                animation-duration:${duration}s; animation-delay:${delay}s;`;
+            layer.append(piece);
+        }
+        document.body.append(layer);
+        setTimeout(() => layer.remove(), longest * 1000 + 100);
+    }
+
+    document.getElementById('mock-bar').addEventListener('click', e => {
+        if (e.target.closest('[data-book]')) launchConfetti();
+        if (e.target.closest('[data-add-guest]')) {
+            // A newly added guest has no score yet.
+            state.count = 2;
+            state.g2 = { ...NO_SCORE };
+            render();
+        }
+    });
+
+    // ----- Tooltips -----
+    // A native title tooltip waits about a second. This tooltip shows at once for any element with data-tip.
+    const tooltip = Object.assign(document.createElement('div'), { className: 'tooltip', hidden: true });
+    tooltip.setAttribute('role', 'tooltip');
+    document.body.append(tooltip);
+    function showTip(target) {
+        tooltip.textContent = target.dataset.tip;
+        tooltip.hidden = false;
+        const r = target.getBoundingClientRect();
+        const { offsetWidth: w, offsetHeight: h } = tooltip;
+        const top = r.bottom + 6 + h > innerHeight ? r.top - h - 6 : r.bottom + 6;
+        tooltip.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`;
+        tooltip.style.top = `${top}px`;
+    }
+    const hideTip = () => { tooltip.hidden = true; };
+    document.addEventListener('pointerover', e => {
+        const target = e.target.closest?.('[data-tip]');
+        if (target) showTip(target); else hideTip();
+    });
+    document.addEventListener('pointerout', e => { if (!e.relatedTarget?.closest?.('[data-tip]')) hideTip(); });
+    addEventListener('scroll', hideTip, true);
+
+    function syncControls() {
+        document.querySelectorAll('.seg[data-name] input').forEach(i => { i.checked = i.value === String(getField(i.closest('.seg').dataset.name)); });
+        document.querySelectorAll('.flags input').forEach(cb => { cb.checked = getField(cb.dataset.name); });
+        const ownerReason = state.owner ? 'Owners always qualify (R1), so guest details do not apply.' : null;
+        const noPreQual = state.location ? null : 'This location does not run Pre-Qual.';
+        setDisabled(document.getElementById('fs-count'), ownerReason);
+        setDisabled(document.getElementById('fs-location'), ownerReason);
+        setDisabled(document.getElementById('fs-g1'), ownerReason);
+        setDisabled(document.getElementById('fs-g2'), ownerReason ?? (state.count === 1 ? 'The prospect has one valid guest.' : null));
+        for (const g of ['g1', 'g2']) {
+            // Inside a disabled group, the group tooltip explains the reason, so the controls show no tooltip of their own.
+            const show = !document.getElementById(`fs-${g}`).disabled;
+            const guest = state[g];
+            document.querySelectorAll(`[data-name="${g}.result"] input`).forEach(i =>
+                setDisabled(i, guest.type === 'N' ? 'A guest with no score has no result.' : null, show));
+            setDisabled(document.querySelector(`[data-name="${g}.req"]`),
+                reqApplies(guest) ? null : 'Applies only to a pre-screen Fail or Process Complete score.', show);
+            setDisabled(document.querySelector(`[data-name="${g}.pq"]`),
+                noPreQual ?? (pqApplies(guest) ? null : 'Applies only to a PS-PC or a Pre-Qual Fail.'), show);
+        }
+    }
+
+    function renderRules(active) {
+        document.getElementById('rules').innerHTML = RULES.map(r => {
+            const on = active.includes(r.id);
+            return `<li class="rule ${r.kind} ${on ? 'active' : ''}" aria-current="${on}">
+                <div class="rule-top"><span class="rule-id">${r.id}</span><b>${r.title}</b></div>
+                <p>${r.text}</p></li>`;
+        }).join('');
+        document.getElementById('rule-count').textContent = `${active.length}/${RULES.length}`;
+    }
+
+    const statusChip = (status, prefix = '') => status
+        ? `<span class="chip ${STATUS[status].cls}">${prefix}${STATUS[status].label}</span>`
+        : `<span class="chip idle">${prefix}Not checked</span>`;
+
+    function render() {
+        syncControls();
+        refreshTables();
+        const r = evaluate(state);
+        const res = document.getElementById('result');
+        res.className = `result ${r.outcome}`;
+        res.innerHTML = `<span class="chip ${r.outcome}">${OUTCOME[r.outcome].chip}</span><h3>${r.title}</h3><p>${r.message}</p>`;
+
+        const spinner = text => `<div class="redirect"><span class="spinner" aria-hidden="true"></span>${text}</div>`;
+        const back = '<button class="btn ghost">Back</button>';
+        const disabledBook = reason => `<span class="tip-wrap" data-tip="${reason}"><button class="btn primary" disabled aria-describedby="mock-hint">Book ↗</button></span>`;
+        let bar;
+        if (r.ui.redirect) bar = spinner(r.ui.redirect) + back;
+        else if (r.ui.busy) bar = spinner(r.ui.busy) + back + disabledBook('Wait for the credit check to finish.');
+        else {
+            bar = r.ui.secondary ? `<button class="btn secondary" data-add-guest>${r.ui.secondary}</button>` + back : back;
+            bar += r.ui.book ? '<button class="btn primary" data-book>Book ↗</button>' : disabledBook(r.message);
+        }
+        document.getElementById('mock-bar').innerHTML = bar;
+        document.getElementById('mock-hint').textContent = r.ui.book || r.ui.redirect || r.ui.busy ? '' : (r.ui.hint ?? '');
+
+        document.getElementById('guest-chips').innerHTML = state.owner
+            ? '<span class="chip idle">Owners skip this chart</span>'
+            : [0, 1].slice(0, state.count).map(i => statusChip(r.guests[i], `Guest ${i + 1}: `)).join(' ');
+
+        renderRules(r.rules);
+        highlight(r.path);
+        markAcronyms(document.body);
+    }
+
+    function highlight(path) {
+        const chart = document.getElementById('logic-chart');
+        if (!chart.querySelector('g.node')) return;
+        chart.classList.add('tracing');
+        chart.querySelectorAll('.chart').forEach(fig => {
+            let hit = false;
+            fig.querySelectorAll('g.node').forEach(n => {
+                const id = n.dataset.id ?? (n.id.match(/flowchart-(.+)-\d+$/) || [])[1];
+                const on = path.includes(id);
+                n.classList.toggle('on-path', on);
+                hit ||= on;
+            });
+            fig.classList.toggle('off-path', !hit);
+        });
+    }
+
+    // ----- Tables -----
+    const VARIANTS = [
+        { type: 'N' },
+        { type: 'PS', result: 'P' },
+        { type: 'PS', result: 'F', req: true },
+        { type: 'PS', result: 'F' },
+        { type: 'PS', result: 'PC', req: true },
+        { type: 'PS', result: 'PC', pq: true },
+        { type: 'PS', result: 'PC' },
+        { type: 'PQ', result: 'P' },
+        { type: 'PQ', result: 'F', pq: true },
+        { type: 'PQ', result: 'F' },
+        { type: 'PQ', result: 'PC' }
+    ].map(v => ({ result: 'P', req: false, pq: false, ...v }));
+
+    // One sample score for each guest status, used to load a Prospect outcome row into the simulator.
+    const SAMPLE = {
+        pass:    { type: 'PS', result: 'P', req: false, pq: false },
+        fail:    { type: 'PS', result: 'F', req: false, pq: false },
+        screen:  { type: 'N',  result: 'P', req: false, pq: false },
+        rescore: { type: 'PS', result: 'F', req: true,  pq: false },
+        prequal: { type: 'PS', result: 'PC', req: false, pq: true },
+        pc:    { type: 'PQ', result: 'PC', req: false, pq: false }
+    };
+
+    // ----- Reachability -----
+    // A search over real scores. evaluate() picks each next pull, so the search follows the same rules as the simulator.
+    const score = (type, result, req = false, pq = false) => ({ type, result, req, pq });
+    const NO_SCORE = score('N', 'P');
+    const PRE_SCREEN_RESULTS = [score('PS', 'P'), score('PS', 'F'), score('PS', 'PC', false, true), score('PS', 'PC')];
+    const PRE_QUAL_RESULTS = [score('PQ', 'P'), score('PQ', 'F'), score('PQ', 'PC')];
+
+    // Over time, the server can set a flag on an old failing score (R7, R17). Only a returning prospect has such a score.
+    function aged(g) {
+        if (g.type === 'PS' && g.result !== 'P' && !g.req) return { ...g, req: true };
+        if (g.type === 'PQ' && g.result === 'F' && !g.pq) return { ...g, pq: true };
+        return null;
+    }
+
+    // Status pairs that a prospect can reach at one location type: 'new' starts with no scores, 'returning' needs an earlier visit.
+    // An agent can add Guest 2 at any time, so a one-guest prospect can gain a Guest 2 with no score.
+    function explore(location, starts) {
+        const found = new Map();
+        const visited = [];
+        const seen = new Set();
+        const queue = [...starts];
+        while (queue.length) {
+            const [guests, returning] = queue.shift();
+            const id = JSON.stringify(guests) + returning;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            visited.push(guests);
+            const key = guests.map(g => guestStatus(g, guests.length, location).status).join('|');
+            if (found.get(key) !== 'new') found.set(key, returning ? 'returning' : 'new');
+            const replace = (i, g) => guests.map((old, j) => j === i ? g : old);
+            const r = evaluate({ owner: false, count: guests.length, location, g1: guests[0], g2: guests[1] ?? NO_SCORE });
+            if (r.outcome === 'checking') {
+                const i = r.guests[0] === 'screen' || r.guests[0] === 'rescore' ? 0 : 1;
+                PRE_SCREEN_RESULTS.forEach(g => queue.push([replace(i, g), returning]));
+            }
+            if (r.outcome === 'prequal') PRE_QUAL_RESULTS.forEach(g => queue.push([replace(r.guests.indexOf('prequal'), g), returning]));
+            guests.forEach((g, i) => { const old = aged(g); if (old) queue.push([replace(i, old), true]); });
+            if (guests.length === 1) queue.push([[guests[0], NO_SCORE], returning]);
+        }
+        return { found, visited };
+    }
+
+    function reachableStates(location) {
+        const fresh = [[[NO_SCORE], false], [[NO_SCORE, NO_SCORE], false]];
+        const withPreQual = explore(true, fresh);
+        if (location) return withPreQual.found;
+        // A guest can bring scores, including a Pre-Qual score, from an earlier visit to a location with Pre-Qual (R18).
+        return explore(false, [...fresh, ...withPreQual.visited.map(guests => [guests, true])]).found;
+    }
+
+    function goToSimulator() {
+        render();
+        selectTab(document.getElementById('tab-b-sim'), false);
+        document.getElementById('workspace').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function makeClickable(body, load) {
+        const run = e => { const tr = e.target.closest('tr'); if (tr) { load(Number(tr.dataset.i)); goToSimulator(); } };
+        body.addEventListener('click', run);
+        body.addEventListener('keydown', e => { if (e.key === 'Enter') run(e); });
+    }
+
+    function buildTables() {
+        const yesNo = b => b ? 'Yes' : 'No';
+        const reachable = { true: reachableStates(true), false: reachableStates(false) };
+        const guestBody = document.getElementById('guest-body');
+        const body = document.getElementById('combo-body');
+        const showReturning = document.getElementById('show-returning');
+        let location = state.location;
+        let guestRows = [];
+        let possible = [];
+
+        // The Pre-Qual eligible flag does not apply at a location without Pre-Qual (R18). An existing Pre-Qual score still counts.
+        const variantsAt = loc => VARIANTS.filter(v => loc || !v.pq);
+        const sampleAt = (status, loc) => !loc && status === 'pc' ? { ...SAMPLE.pc, type: 'PS' } : { ...SAMPLE[status] };
+
+        const keys = Object.keys(SAMPLE);
+        const rows = [{ owner: true, count: 2, s1: 'fail', s2: 'fail' }];
+        // With one guest, a Process Complete is a pass (R11), so the pc status only exists with two guests.
+        keys.filter(k => k !== 'pc').forEach(s1 => rows.push({ owner: false, count: 1, s1, s2: null }));
+        keys.forEach(s1 => keys.forEach(s2 => rows.push({ owner: false, count: 2, s1, s2 })));
+        const keyOf = row => row.count === 1 ? row.s1 : `${row.s1}|${row.s2}`;
+        const toState = row => ({ owner: row.owner, count: row.count, location, g1: sampleAt(row.s1, location), g2: sampleAt(row.s2 ?? 'pass', location) });
+
+        const applyFilters = () => {
+            const f = document.querySelector('#outcome-filters button[aria-pressed="true"]').dataset.filter;
+            body.querySelectorAll('tr').forEach(tr => {
+                tr.hidden = (f !== 'all' && tr.dataset.outcome !== f) || (!showReturning.checked && tr.dataset.returning === 'true');
+            });
+        };
+
+        const renderTables = () => {
+            location = state.location;
+            document.querySelectorAll('#combo-location button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.location === String(location))));
+            guestRows = variantsAt(location);
+            guestBody.innerHTML = guestRows.map((v, i) => {
+                const req = reqApplies(v);
+                return `<tr data-i="${i}" tabindex="0">
+                    <td>${scoreText(v)}</td>
+                    <td>${req ? yesNo(v.req) : '—'}</td>
+                    <td>${location && pqApplies(v) ? (req && v.req ? 'Any' : yesNo(v.pq)) : '—'}</td>
+                    <td>${statusChip(guestStatus(v, 1, location).status)}</td>
+                    <td>${statusChip(guestStatus(v, 2, location).status)}</td></tr>`;
+            }).join('');
+
+            // Drop status pairs that no prospect can reach here, such as a Guest 2 score while Guest 1 has none.
+            const found = reachable[location];
+            possible = rows.filter(row => row.owner || found.has(keyOf(row)));
+            body.innerHTML = possible.map((row, i) => {
+                const newProspect = row.owner || found.get(keyOf(row)) === 'new';
+                const r = evaluate(toState(row));
+                const guests = row.owner ? 'Owner' : row.count === 1 ? 'One' : 'Two';
+                const g1 = row.owner ? 'Any' : statusChip(row.s1);
+                const g2 = row.owner ? 'Any' : row.count === 1 ? '—' : statusChip(row.s2);
+                return `<tr data-i="${i}" data-outcome="${r.outcome}" data-returning="${!newProspect}" tabindex="0">
+                    <td>${guests}</td><td>${g1}</td><td>${g2}</td>
+                    <td><span class="chip ${r.outcome}">${OUTCOME[r.outcome].chip}</span></td>
+                    <td>${r.message}</td>
+                    <td>${newProspect ? '<span class="chip idle">Any prospect</span>' : '<span class="chip gap">Returning only</span>'}</td></tr>`;
+            }).join('');
+
+            document.getElementById('combo-count').textContent = guestRows.length + possible.length;
+            document.getElementById('outcome-count').textContent = possible.length;
+            document.getElementById('guest-count').textContent = guestRows.length;
+            document.getElementById('returning-count').textContent = body.querySelectorAll('tr[data-returning="true"]').length;
+            document.querySelector('#outcome-filters button[data-filter="prequal"]').hidden = !location;
+            if (!location && document.querySelector('#outcome-filters button[aria-pressed="true"]').dataset.filter === 'prequal') {
+                document.querySelector('#outcome-filters button[data-filter="all"]').click();
+            }
+            applyFilters();
+        };
+
+        makeClickable(guestBody, i => { state.owner = false; state.location = location; state.g1 = { ...guestRows[i] }; });
+        makeClickable(body, i => {
+            const next = toState(possible[i]);
+            if (possible[i].count === 1) next.g2 = state.g2;
+            Object.assign(state, next);
+        });
+
+        document.querySelectorAll('#outcome-filters button').forEach(btn => btn.addEventListener('click', () => {
+            document.querySelectorAll('#outcome-filters button').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+            applyFilters();
+        }));
+        document.querySelectorAll('#combo-location button').forEach(btn => btn.addEventListener('click', () => {
+            setLocation(btn.dataset.location === 'true');
+            render();
+        }));
+        showReturning.addEventListener('change', applyFilters);
+        refreshTables = () => { if (location !== state.location) renderTables(); };
+        renderTables();
+    }
+
+    // ----- Tabs (WAI-ARIA tabs pattern, one handler per tablist) -----
+    function selectTab(tab, focus = true) {
+        const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
+        tabs.forEach(t => {
+            const on = t === tab;
+            t.setAttribute('aria-selected', String(on));
+            t.tabIndex = on ? 0 : -1;
+            document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+            if (on && focus) t.focus();
+        });
+    }
+
+    function setupTabs() {
+        document.querySelectorAll('[role="tablist"]').forEach(list => {
+            const tabs = [...list.querySelectorAll('[role="tab"]')];
+            tabs.forEach((t, i) => {
+                t.addEventListener('click', () => selectTab(t));
+                t.addEventListener('keydown', e => {
+                    if (e.key === 'ArrowRight') selectTab(tabs[(i + 1) % tabs.length]);
+                    if (e.key === 'ArrowLeft') selectTab(tabs[(i - 1 + tabs.length) % tabs.length]);
+                });
+            });
+        });
+    }
+
+    setupTabs();
+    buildTables();
+    render();
+
+    const chartPanels = ['panel-logic', 'panel-ux'].map(id => document.getElementById(id));
+    // Match the page font exactly, and render at natural size instead of shrinking to fit the card.
+    const bodyStyle = getComputedStyle(document.body);
+    // A textarea decodes the HTML entities but keeps the <br/> tags that the labels need.
+    const decoder = document.createElement('textarea');
+    const charts = [...document.querySelectorAll('pre.mermaid')].map(pre => {
+        decoder.innerHTML = pre.innerHTML;
+        return { pre, source: decoder.value };
+    });
+    let chartPass = 0;
+
+    // Mermaid bakes the theme into each SVG, so a theme change must render the charts again.
+    async function renderCharts() {
+        const dark = document.documentElement.dataset.theme === 'dark';
+        mermaid.initialize({
+            startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'neutral',
+            themeVariables: { fontSize: bodyStyle.fontSize, fontFamily: bodyStyle.fontFamily },
+            flowchart: { curve: 'basis', useMaxWidth: false, nodeSpacing: 30, rankSpacing: 40 }
+        });
+        // Mermaid cannot measure hidden panels, so show the chart panels during render, then restore them.
+        const wasHidden = chartPanels.map(p => p.hidden);
+        chartPanels.forEach(p => p.hidden = false);
+        chartPass++;
+        // Render one diagram at a time with a unique id; mermaid.run() can reuse a timestamp id across diagrams.
+        for (const [i, { pre, source }] of charts.entries()) {
+            pre.innerHTML = (await mermaid.render(`chart-${chartPass}-${i}`, source)).svg;
+        }
+        chartPanels.forEach((p, i) => p.hidden = wasHidden[i]);
+        render();
+    }
+
+    // ----- Theme toggle -----
+    const themeToggle = document.getElementById('theme-toggle');
+    themeToggle.setAttribute('aria-checked', String(document.documentElement.dataset.theme === 'dark'));
+    // Queue the renders, so a fast double click cannot run two renders at the same time.
+    let chartJob = renderCharts();
+    themeToggle.addEventListener('click', () => {
+        const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+        localStorage.setItem('theme', theme);
+        themeToggle.setAttribute('aria-checked', String(theme === 'dark'));
+        chartJob = chartJob.then(renderCharts);
+    });
+    await chartJob;
+</script>
+</body>
+</html>
